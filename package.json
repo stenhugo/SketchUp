@@ -1,15 +1,15 @@
 {
   "name": "inredning-3d",
   "version": "1.0.0",
-  "description": "Lösenordsskyddad webbapp: Claude bygger 3D-modeller av rum som kan exporteras till SketchUp",
+  "description": "Beställningssystem: kunden beställer ett rum, Claude Code på din dator bygger 3D-modellen, export till SketchUp",
   "scripts": {
     "vendor": "mkdir -p public/vendor && cp node_modules/three/build/three.module.js node_modules/three/build/three.core.js node_modules/three/examples/jsm/controls/OrbitControls.js public/vendor/",
     "dev": "npm run vendor && wrangler dev",
+    "agent": "node agent/agent.mjs",
     "deploy": "npm run vendor && wrangler deploy",
     "check": "tsc --noEmit"
   },
   "dependencies": {
-    "@anthropic-ai/sdk": "^1.20.0",
     "three": "^0.187.0"
   },
   "devDependencies": {

@@ -10,9 +10,12 @@
     // Workern körs före alla filer, så att inget visas utan lösenord.
     "run_worker_first": true
   },
-  "vars": {
-    // Kan ändras utan kodändring. Hemligheterna (SITE_PASSWORD, ANTHROPIC_API_KEY)
-    // sätts av GitHub Actions från GitHub secrets, se README.
-    "CLAUDE_MODEL": "claude-opus-5-5"
-  }
+  // Beställningar, bilder och modellversioner sparas i en Durable Object med
+  // inbyggd SQLite. Den skapas automatiskt vid första deploy, inget att sätta upp.
+  "durable_objects": {
+    "bindings": [{ "name": "STORE", "class_name": "Store" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Store"] }]
+  // Hemligheterna (SITE_PASSWORD, ADMIN_PASSWORD, AGENT_TOKEN, DISCORD_WEBHOOK_URL)
+  // sätts av GitHub Actions från GitHub secrets, se README.
 }

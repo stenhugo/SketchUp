@@ -1,2 +1,4 @@
-SITE_PASSWORD="valj-ett-losenord"
-ANTHROPIC_API_KEY="sk-ant-..."
+SITE_PASSWORD="valj-ett-kundlosenord"
+ADMIN_PASSWORD="valj-ett-adminlosenord"
+AGENT_TOKEN="lang-slumpad-nyckel"
+# DISCORD_WEBHOOK_URL="https://discord.com/api/webhooks/..."

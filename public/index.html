@@ -9,35 +9,34 @@
   <script type="importmap">{ "imports": { "three": "/vendor/three.module.js" } }</script>
 </head>
 <body>
-  <main>
-    <section id="view">
-      <div id="toolbar">
-        <button id="btn-fit" title="Visa hela modellen">Zooma till allt</button>
-        <button id="btn-top" title="Vy ovanifrån">Ovanifrån</button>
-        <button id="btn-measure" title="Klicka på två punkter för att mäta">Mät</button>
-        <button id="btn-undo" title="Gå tillbaka till förra versionen">Ångra</button>
-        <button id="btn-export" class="primary" title="Ladda ner för SketchUp">Exportera .dae</button>
-        <span class="spacer"></span>
-        <button id="btn-new" title="Börja om med ett tomt rum">Ny modell</button>
-        <a href="/logout" class="link">Logga ut</a>
-      </div>
-      <div id="canvas-wrap"></div>
-      <div id="measure-hint" hidden>Mätläge: klicka på två punkter. Esc avslutar.</div>
-      <div id="objects"></div>
-    </section>
-    <aside id="chat">
-      <div id="log"></div>
-      <form id="composer">
-        <div id="attachment" hidden><img id="attachment-img" alt=""><button type="button" id="attachment-remove" title="Ta bort bild">×</button></div>
-        <textarea id="prompt" rows="3" placeholder="Beskriv rummet, eller vad som ska ändras. T.ex. &quot;Vardagsrum 5 × 4 m med fönster mot söder, grå soffa och ett runt soffbord&quot;"></textarea>
-        <div class="row">
-          <label class="file-btn" title="Ladda upp foto eller skiss">📷 Bild<input type="file" id="file" accept="image/*" hidden></label>
-          <span id="status"></span>
-          <button type="submit" id="send" class="primary">Skicka</button>
-        </div>
-      </form>
+  <div class="app">
+    <aside class="sidebar">
+      <header>
+        <div class="top"><h2>Mina beställningar</h2><a href="/logout" class="link">Logga ut</a></div>
+        <button class="primary" id="btn-new">+ Ny beställning</button>
+      </header>
+      <div class="orders" id="orders"></div>
     </aside>
-  </main>
-  <script type="module" src="/app.js"></script>
+    <section class="main">
+      <header id="order-header"></header>
+      <div class="content no-view" id="content">
+        <div class="view">
+          <div class="toolbar" id="toolbar">
+            <button data-action="fit" title="Visa hela modellen">Zooma till allt</button>
+            <button data-action="top" title="Vy ovanifrån">Ovanifrån</button>
+            <button data-action="measure" title="Klicka på två punkter för att mäta">Mät</button>
+            
+            <span class="spacer"></span>
+            <button data-action="export" class="primary" title="Ladda ner för SketchUp">Ladda ner .dae</button>
+          </div>
+          <div class="canvas-wrap" id="canvas-wrap"></div>
+          <div class="view-hint" id="view-hint"></div>
+          <div class="objects" id="objects"></div>
+        </div>
+        <div class="side" id="side"></div>
+      </div>
+    </section>
+  </div>
+  <script type="module" src="/client.js"></script>
 </body>
 </html>

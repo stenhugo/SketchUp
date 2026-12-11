@@ -2,3 +2,5 @@ node_modules/
 public/vendor/
 .wrangler/
 .dev.vars
+agent/.env
+agent/output/

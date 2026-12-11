@@ -18,18 +18,27 @@ jobs:
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
       SITE_PASSWORD: ${{ secrets.SITE_PASSWORD }}
-      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+      ADMIN_PASSWORD: ${{ secrets.ADMIN_PASSWORD }}
+      AGENT_TOKEN: ${{ secrets.AGENT_TOKEN }}
+      DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
       WRANGLER_SEND_METRICS: "false"
     steps:
       - name: Kontrollera att alla secrets finns
         run: |
           missing=""
-          for name in CLOUDFLARE_API_TOKEN CLOUDFLARE_ACCOUNT_ID SITE_PASSWORD ANTHROPIC_API_KEY; do
+          for name in CLOUDFLARE_API_TOKEN CLOUDFLARE_ACCOUNT_ID SITE_PASSWORD ADMIN_PASSWORD AGENT_TOKEN; do
             if [ -z "${!name}" ]; then missing="$missing $name"; fi
           done
           if [ -n "$missing" ]; then
             echo "::error::Saknade GitHub secrets:$missing (Settings -> Secrets and variables -> Actions)"
             exit 1
+          fi
+          if [ "$SITE_PASSWORD" = "$ADMIN_PASSWORD" ]; then
+            echo "::error::SITE_PASSWORD och ADMIN_PASSWORD måste vara olika."
+            exit 1
+          fi
+          if [ -z "$DISCORD_WEBHOOK_URL" ]; then
+            echo "::warning::DISCORD_WEBHOOK_URL saknas, så inga Discord-notiser skickas."
           fi
 
       - uses: actions/checkout@v4
@@ -46,7 +55,7 @@ jobs:
       - name: Publicera till Cloudflare
         run: npx wrangler deploy
 
-      - name: Sätt lösenord och API-nyckel från GitHub secrets
+      - name: Sätt lösenord, agentnyckel och Discord-webhook från GitHub secrets
         run: |
-          jq -n --arg p "$SITE_PASSWORD" --arg k "$ANTHROPIC_API_KEY" \
-            '{SITE_PASSWORD: $p, ANTHROPIC_API_KEY: $k}' | npx wrangler secret bulk
+          jq -n --arg s "$SITE_PASSWORD" --arg a "$ADMIN_PASSWORD" --arg t "$AGENT_TOKEN" --arg d "$DISCORD_WEBHOOK_URL" \
+            '{SITE_PASSWORD: $s, ADMIN_PASSWORD: $a, AGENT_TOKEN: $t, DISCORD_WEBHOOK_URL: $d}' | npx wrangler secret bulk

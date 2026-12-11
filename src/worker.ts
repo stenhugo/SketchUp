@@ -1,64 +1,150 @@
-import Anthropic from "@anthropic-ai/sdk";
-import { SYSTEM_PROMPT } from "./prompt";
+import { Store, type Image } from "./store";
+export { Store };
 
 export interface Env {
   ASSETS: Fetcher;
-  SITE_PASSWORD: string;
-  ANTHROPIC_API_KEY: string;
-  CLAUDE_MODEL?: string;
-  CLAUDE_EFFORT?: string;
+  STORE: DurableObjectNamespace<Store>;
+  SITE_PASSWORD: string; // kundens lösenord
+  ADMIN_PASSWORD: string; // ditt lösenord till adminsidan
+  AGENT_TOKEN: string; // nyckel för agenten på din dator
+  DISCORD_WEBHOOK_URL?: string;
 }
 
+type Role = "client" | "admin";
 const COOKIE = "inredning_session";
 const SESSION_DAYS = 30;
 
-// Modeller som stöder serverside-fallback vid "refusal".
-const FALLBACK_MODELS = new Set([
-  "claude-opus-5-5",
-  "claude-opus-5",
-  "claude-sonnet-5-5",
-  "claude-fable-5-2",
-  "claude-fable-5-1",
-]);
-
 export default {
-  async fetch(request: Request, env: Env): Promise<Response> {
+  async fetch(request, env, ctx): Promise<Response> {
     const url = new URL(request.url);
+    const path = url.pathname;
 
-    if (!env.SITE_PASSWORD) {
-      return text(500, "SITE_PASSWORD är inte satt. Se README för hur du lägger till den som GitHub secret.");
+    const missing = ["SITE_PASSWORD", "ADMIN_PASSWORD", "AGENT_TOKEN"].filter((k) => !env[k as keyof Env]);
+    if (missing.length) return text(500, `Saknade secrets: ${missing.join(", ")}. Se README.`);
+
+    const store = env.STORE.get(env.STORE.idFromName("main"));
+    const notify = (msg: string) => ctx.waitUntil(discord(env, msg));
+
+    // ---------- Agenten (Bearer-nyckel, ingen cookie) ----------
+    if (path.startsWith("/api/agent/")) {
+      const auth = request.headers.get("Authorization") ?? "";
+      if (!timingSafeEqual(await hmacHex("cmp", auth), await hmacHex("cmp", `Bearer ${env.AGENT_TOKEN}`))) {
+        return text(401, "Fel agentnyckel");
+      }
+      if (path === "/api/agent/claim" && request.method === "POST") {
+        const job = await store.claimJob();
+        return job ? json(job) : new Response(null, { status: 204 });
+      }
+      if (path === "/api/agent/result" && request.method === "POST") {
+        const body = (await request.json()) as { orderId: string; reply?: string; scene?: unknown; error?: string };
+        if (body.error) {
+          const o = await store.submitError(body.orderId, String(body.error).slice(0, 2000));
+          if (o) notify(`⚠️ Claude stötte på ett fel i beställning #${o.number} "${o.title}"\n${url.origin}/admin#${o.id}`);
+          return o ? json(o) : text(404, "Okänd beställning");
+        }
+        if (!isScene(body.scene)) return text(400, "Ogiltig modell");
+        const o = await store.submitResult(body.orderId, String(body.reply ?? ""), body.scene);
+        if (o) notify(`✅ Claude är klar med beställning #${o.number} "${o.title}". Granska och leverera:\n${url.origin}/admin#${o.id}`);
+        return o ? json(o) : text(404, "Okänd beställning");
+      }
+      return text(404, "Okänd adress");
     }
 
-    if (url.pathname === "/login") {
+    // ---------- Inloggning ----------
+    if (path === "/login") {
       if (request.method === "POST") return handleLogin(request, env);
       return html(loginPage());
     }
-    if (url.pathname === "/logout") {
+    if (path === "/logout") {
       return new Response(null, {
         status: 303,
         headers: { Location: "/login", "Set-Cookie": `${COOKIE}=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax` },
       });
     }
 
-    if (!(await isLoggedIn(request, env))) {
-      if (url.pathname.startsWith("/api/")) return text(401, "Inte inloggad");
+    const role = await currentRole(request, env);
+    if (!role) {
+      if (path.startsWith("/api/")) return text(401, "Inte inloggad");
       return Response.redirect(new URL("/login", url).toString(), 303);
     }
 
-    if (url.pathname === "/api/chat" && request.method === "POST") {
-      return handleChat(request, env);
+    // ---------- Admin ----------
+    if (path === "/admin" || path === "/admin.html" || path.startsWith("/api/admin/")) {
+      if (role !== "admin") return path.startsWith("/api/") ? text(403, "Endast admin") : Response.redirect(new URL("/", url).toString(), 303);
+      if (path === "/admin" || path === "/admin.html") {
+        return env.ASSETS.fetch(new Request(new URL("/admin", url), request));
+      }
+      if (path === "/api/admin/orders" && request.method === "GET") {
+        return json({ orders: await store.listOrders(), agentLastSeen: await store.agentLastSeen() });
+      }
+      const m = path.match(/^\/api\/admin\/orders\/([\w-]+)(?:\/(queue|deliver|cancel))?$/);
+      if (m) {
+        const [, id, action] = m;
+        if (!action && request.method === "GET") return orNotFound(await store.getOrder(id, false));
+        if (!action && request.method === "DELETE") {
+          await store.deleteOrder(id);
+          return json({ ok: true });
+        }
+        const body = (await request.json().catch(() => ({}))) as { instruction?: string; versionId?: number; note?: string };
+        if (action === "queue" && request.method === "POST") return orNotFound(await store.queue(id, String(body.instruction ?? "")));
+        if (action === "cancel" && request.method === "POST") return orNotFound(await store.cancelQueue(id));
+        if (action === "deliver" && request.method === "POST") {
+          return orNotFound(await store.deliver(id, Number(body.versionId), String(body.note ?? "")));
+        }
+      }
+      return text(404, "Okänd adress");
     }
 
+    // ---------- Kund ----------
+    if (path === "/api/orders") {
+      if (request.method === "GET") return json({ orders: await store.listOrders() });
+      if (request.method === "POST") {
+        const body = (await request.json().catch(() => null)) as { text?: string; image?: Image } | null;
+        if (!body || (!body.text?.trim() && !body.image)) return text(400, "Skriv en beskrivning eller bifoga en bild.");
+        const o = await store.createOrder(String(body.text ?? "").slice(0, 10000), body.image);
+        notify(`🆕 Ny beställning #${o.number}: "${o.title}"${body.image ? " (med bild)" : ""}\n${url.origin}/admin#${o.id}`);
+        return json(o);
+      }
+    }
+    const om = path.match(/^\/api\/orders\/([\w-]+)(\/messages)?$/);
+    if (om) {
+      const [, id, messages] = om;
+      if (!messages && request.method === "GET") return orNotFound(await store.getOrder(id, true));
+      if (messages && request.method === "POST") {
+        const body = (await request.json().catch(() => null)) as { text?: string; image?: Image } | null;
+        if (!body || (!body.text?.trim() && !body.image)) return text(400, "Skriv något eller bifoga en bild.");
+        const o = await store.addClientMessage(id, String(body.text ?? "").slice(0, 10000), body.image);
+        if (o) notify(`✏️ Nytt önskemål på beställning #${o.number} "${o.title}"\n${url.origin}/admin#${o.id}`);
+        return orNotFound(o);
+      }
+    }
+
+    if (path.startsWith("/api/")) return text(404, "Okänd adress");
     return env.ASSETS.fetch(request);
   },
 } satisfies ExportedHandler<Env>;
 
+// ---------- Discord ----------
+
+async function discord(env: Env, content: string): Promise<void> {
+  if (!env.DISCORD_WEBHOOK_URL) return;
+  try {
+    await fetch(env.DISCORD_WEBHOOK_URL, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ content: content.slice(0, 1900), allowed_mentions: { parse: [] } }),
+    });
+  } catch {
+    // En misslyckad notis ska inte stoppa beställningen.
+  }
+}
+
 // ---------- Inloggning ----------
 
-// Sessionens token är en HMAC av lösenordet. Byter du lösenord blir alla gamla
-// inloggningar ogiltiga automatiskt. Inget behöver lagras på servern.
-async function sessionToken(env: Env): Promise<string> {
-  return hmacHex(env.SITE_PASSWORD, "inredning-3d-session-v1");
+// Sessionen är en HMAC av lösenordet och rollen. Byter du lösenord blir gamla
+// inloggningar ogiltiga automatiskt, och inget behöver lagras på servern.
+async function sessionToken(password: string, role: Role): Promise<string> {
+  return `${role}.${await hmacHex(password, `inredning-3d-session-v2:${role}`)}`;
 }
 
 async function hmacHex(key: string, message: string): Promise<string> {
@@ -75,27 +161,30 @@ function timingSafeEqual(a: string, b: string): boolean {
   return diff === 0;
 }
 
-async function isLoggedIn(request: Request, env: Env): Promise<boolean> {
+async function currentRole(request: Request, env: Env): Promise<Role | null> {
   const cookie = request.headers.get("Cookie") ?? "";
-  const match = cookie.match(new RegExp(`(?:^|;\\s*)${COOKIE}=([a-f0-9]+)`));
-  if (!match) return false;
-  return timingSafeEqual(match[1], await sessionToken(env));
+  const match = cookie.match(new RegExp(`(?:^|;\\s*)${COOKIE}=((?:client|admin)\\.[a-f0-9]+)`));
+  if (!match) return null;
+  if (timingSafeEqual(match[1], await sessionToken(env.ADMIN_PASSWORD, "admin"))) return "admin";
+  if (timingSafeEqual(match[1], await sessionToken(env.SITE_PASSWORD, "client"))) return "client";
+  return null;
 }
 
 async function handleLogin(request: Request, env: Env): Promise<Response> {
   const form = await request.formData();
-  const given = String(form.get("password") ?? "");
-  // Jämför HMAC:ar av lika längd i stället för lösenorden direkt.
-  const ok = timingSafeEqual(await hmacHex("cmp", given), await hmacHex("cmp", env.SITE_PASSWORD));
-  if (!ok) {
+  const given = await hmacHex("cmp", String(form.get("password") ?? ""));
+  let role: Role | null = null;
+  if (timingSafeEqual(given, await hmacHex("cmp", env.ADMIN_PASSWORD))) role = "admin";
+  else if (timingSafeEqual(given, await hmacHex("cmp", env.SITE_PASSWORD))) role = "client";
+  if (!role) {
     await new Promise((r) => setTimeout(r, 800)); // bromsar gissningar
     return html(loginPage("Fel lösenord."), 401);
   }
-  const token = await sessionToken(env);
+  const token = await sessionToken(role === "admin" ? env.ADMIN_PASSWORD : env.SITE_PASSWORD, role);
   return new Response(null, {
     status: 303,
     headers: {
-      Location: "/",
+      Location: role === "admin" ? "/admin" : "/",
       "Set-Cookie": `${COOKIE}=${token}; Path=/; Max-Age=${SESSION_DAYS * 86400}; HttpOnly; Secure; SameSite=Lax`,
     },
   });
@@ -121,98 +210,19 @@ ${error ? `<div class="err">${error}</div>` : ""}
 </form></body></html>`;
 }
 
-// ---------- Claude ----------
-
-type ImageMedia = "image/jpeg" | "image/png" | "image/webp" | "image/gif";
-interface ChatImage {
-  mediaType: ImageMedia;
-  data: string; // base64 utan prefix
-}
-interface HistoryTurn {
-  role: "user" | "assistant";
-  text: string;
-  image?: ChatImage;
-}
-interface ChatRequest {
-  history: HistoryTurn[];
-  scene: unknown;
-  prompt: string;
-  image?: ChatImage;
-}
-
-const IMAGE_TYPES = new Set(["image/jpeg", "image/png", "image/webp", "image/gif"]);
-
-function userContent(text: string, image?: ChatImage): Anthropic.Beta.BetaContentBlockParam[] {
-  const blocks: Anthropic.Beta.BetaContentBlockParam[] = [];
-  if (image && IMAGE_TYPES.has(image.mediaType) && image.data) {
-    blocks.push({ type: "image", source: { type: "base64", media_type: image.mediaType, data: image.data } });
-  }
-  blocks.push({ type: "text", text: text || "(tomt)" });
-  return blocks;
-}
-
-async function handleChat(request: Request, env: Env): Promise<Response> {
-  if (!env.ANTHROPIC_API_KEY) return text(500, "ANTHROPIC_API_KEY är inte satt. Se README.");
-
-  let body: ChatRequest;
-  try {
-    body = (await request.json()) as ChatRequest;
-  } catch {
-    return text(400, "Ogiltig förfrågan");
-  }
-  if (!body.prompt?.trim() && !body.image) return text(400, "Skriv något eller ladda upp en bild.");
-
-  const messages: Anthropic.Beta.BetaMessageParam[] = [];
-  for (const turn of (body.history ?? []).slice(-40)) {
-    if (turn.role === "user") messages.push({ role: "user", content: userContent(turn.text, turn.image) });
-    else messages.push({ role: "assistant", content: [{ type: "text", text: turn.text || "(ok)" }] });
-  }
-  // Cachea historiken: brytpunkt på sista blocket före den nya frågan.
-  const last = messages.at(-1);
-  if (last && Array.isArray(last.content)) {
-    const block = last.content.at(-1) as { cache_control?: unknown };
-    block.cache_control = { type: "ephemeral" };
-  }
-
-  const sceneJson = body.scene ? JSON.stringify(body.scene) : "";
-  const current = sceneJson
-    ? `Nuvarande modell (ändra den, börja inte om):\n\`\`\`json\n${sceneJson}\n\`\`\``
-    : "Det finns ingen modell än. Bygg en ny.";
-  messages.push({ role: "user", content: userContent(`${current}\n\nÖnskemål:\n${body.prompt || "Bygg rummet utifrån bilden."}`, body.image) });
-
-  const model = env.CLAUDE_MODEL || "claude-opus-5-5";
-  const client = new Anthropic({ apiKey: env.ANTHROPIC_API_KEY });
-
-  try {
-    // Strömmen skickas vidare rått till webbläsaren (SSE), så workern behöver
-    // knappt någon CPU-tid medan Claude arbetar.
-    const upstream = await client.beta.messages
-      .create({
-        model,
-        max_tokens: 64000,
-        stream: true,
-        system: [{ type: "text", text: SYSTEM_PROMPT, cache_control: { type: "ephemeral" } }],
-        messages,
-        output_config: { effort: (env.CLAUDE_EFFORT as "low" | "medium" | "high") || "medium" },
-        ...(FALLBACK_MODELS.has(model)
-          ? { betas: ["server-side-fallback-2026-07-01"], fallbacks: "default" as const }
-          : {}),
-      })
-      .asResponse();
-
-    return new Response(upstream.body, {
-      headers: { "Content-Type": "text/event-stream; charset=utf-8", "Cache-Control": "no-store" },
-    });
-  } catch (err) {
-    if (err instanceof Anthropic.AuthenticationError) return text(502, "API-nyckeln godtogs inte av Anthropic.");
-    if (err instanceof Anthropic.RateLimitError) return text(429, "För många anrop just nu, vänta en stund och försök igen.");
-    if (err instanceof Anthropic.BadRequestError) return text(400, `Claude avvisade förfrågan: ${err.message}`);
-    if (err instanceof Anthropic.APIError) return text(502, `Fel från Claude (${err.status}): ${err.message}`);
-    return text(502, `Kunde inte nå Claude: ${(err as Error).message}`);
-  }
-}
-
 // ---------- Hjälpare ----------
+
+function isScene(s: unknown): boolean {
+  return !!s && typeof s === "object" && Array.isArray((s as { objects?: unknown }).objects);
+}
+
+function orNotFound(v: unknown): Response {
+  return v ? json(v) : text(404, "Hittades inte");
+}
+
+function json(v: unknown, status = 200): Response {
+  return new Response(JSON.stringify(v), { status, headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" } });
+}
 
 function text(status: number, body: string): Response {
   return new Response(body, { status, headers: { "Content-Type": "text/plain; charset=utf-8" } });

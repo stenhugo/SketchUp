@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="sv">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Admin · Inredning 3D</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22%3E%3Ctext y=%22.9em%22 font-size=%2290%22%3E%F0%9F%8F%A0%3C/text%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/style.css">
+  <script type="importmap">{ "imports": { "three": "/vendor/three.module.js" } }</script>
+</head>
+<body>
+  <div class="app">
+    <aside class="sidebar">
+      <header>
+        <div class="top"><h2>Beställningar (admin)</h2><a href="/logout" class="link">Logga ut</a></div>
+        <div class="agent-status" id="agent-status"></div>
+      </header>
+      <div class="orders" id="orders"></div>
+    </aside>
+    <section class="main">
+      <header id="order-header"></header>
+      <div class="content no-view" id="content">
+        <div class="view">
+          <div class="toolbar" id="toolbar">
+            <button data-action="fit" title="Visa hela modellen">Zooma till allt</button>
+            <button data-action="top" title="Vy ovanifrån">Ovanifrån</button>
+            <button data-action="measure" title="Klicka på två punkter för att mäta">Mät</button>
+            <select id="version-select" title="Version" style="width:auto"></select>
+            <span class="spacer"></span>
+            <button data-action="export" class="primary" title="Ladda ner för SketchUp">Ladda ner .dae</button>
+          </div>
+          <div class="canvas-wrap" id="canvas-wrap"></div>
+          <div class="view-hint" id="view-hint"></div>
+          <div class="objects" id="objects"></div>
+        </div>
+        <div class="side" id="side"></div>
+      </div>
+    </section>
+  </div>
+  <script type="module" src="/admin.js"></script>
+</body>
+</html>
