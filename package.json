@@ -1,0 +1,22 @@
+{
+  "name": "inredning-3d",
+  "version": "1.0.0",
+  "description": "Lösenordsskyddad webbapp: Claude bygger 3D-modeller av rum som kan exporteras till SketchUp",
+  "scripts": {
+    "vendor": "mkdir -p public/vendor && cp node_modules/three/build/three.module.js node_modules/three/build/three.core.js node_modules/three/examples/jsm/controls/OrbitControls.js public/vendor/",
+    "dev": "npm run vendor && wrangler dev",
+    "deploy": "npm run vendor && wrangler deploy",
+    "check": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.20.0",
+    "three": "^0.187.0"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261209.1",
+    "typescript": "^7.0.2",
+    "wrangler": "^4.173.1"
+  },
+  "private": true,
+  "type": "module"
+}

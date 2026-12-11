@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="sv">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Inredning 3D</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22%3E%3Ctext y=%22.9em%22 font-size=%2290%22%3E%F0%9F%8F%A0%3C/text%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/style.css">
+  <script type="importmap">{ "imports": { "three": "/vendor/three.module.js" } }</script>
+</head>
+<body>
+  <main>
+    <section id="view">
+      <div id="toolbar">
+        <button id="btn-fit" title="Visa hela modellen">Zooma till allt</button>
+        <button id="btn-top" title="Vy ovanifrån">Ovanifrån</button>
+        <button id="btn-measure" title="Klicka på två punkter för att mäta">Mät</button>
+        <button id="btn-undo" title="Gå tillbaka till förra versionen">Ångra</button>
+        <button id="btn-export" class="primary" title="Ladda ner för SketchUp">Exportera .dae</button>
+        <span class="spacer"></span>
+        <button id="btn-new" title="Börja om med ett tomt rum">Ny modell</button>
+        <a href="/logout" class="link">Logga ut</a>
+      </div>
+      <div id="canvas-wrap"></div>
+      <div id="measure-hint" hidden>Mätläge: klicka på två punkter. Esc avslutar.</div>
+      <div id="objects"></div>
+    </section>
+    <aside id="chat">
+      <div id="log"></div>
+      <form id="composer">
+        <div id="attachment" hidden><img id="attachment-img" alt=""><button type="button" id="attachment-remove" title="Ta bort bild">×</button></div>
+        <textarea id="prompt" rows="3" placeholder="Beskriv rummet, eller vad som ska ändras. T.ex. &quot;Vardagsrum 5 × 4 m med fönster mot söder, grå soffa och ett runt soffbord&quot;"></textarea>
+        <div class="row">
+          <label class="file-btn" title="Ladda upp foto eller skiss">📷 Bild<input type="file" id="file" accept="image/*" hidden></label>
+          <span id="status"></span>
+          <button type="submit" id="send" class="primary">Skicka</button>
+        </div>
+      </form>
+    </aside>
+  </main>
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

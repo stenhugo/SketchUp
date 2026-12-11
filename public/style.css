@@ -1,0 +1,50 @@
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; font-family: system-ui, -apple-system, "Segoe UI", sans-serif; font-size: 14px; color: #222; }
+main { display: grid; grid-template-columns: 1fr 380px; height: 100vh; }
+button, textarea, input { font: inherit; }
+button { padding: 6px 10px; border: 1px solid #b8bec6; background: #fff; border-radius: 5px; cursor: pointer; }
+button:hover { background: #f0f3f6; }
+button.primary { background: #1f5fa8; border-color: #1f5fa8; color: #fff; }
+button.primary:hover { background: #184d89; }
+button.active { background: #ffe9a8; border-color: #d8a800; }
+button:disabled { opacity: .5; cursor: default; }
+.link { color: #555; text-decoration: none; padding: 6px; }
+
+#view { position: relative; display: flex; flex-direction: column; min-width: 0; }
+#toolbar { display: flex; gap: 6px; padding: 8px; background: #eceef1; border-bottom: 1px solid #c9ced4; align-items: center; flex-wrap: wrap; }
+#toolbar .spacer { flex: 1; }
+/* SketchUps standardhimmel och mark */
+#canvas-wrap { position: relative; flex: 1; min-height: 0; background: linear-gradient(#a5c6e3 0%, #e3edf5 55%, #d9d6cf 55%, #cfcbc2 100%); }
+#canvas-wrap canvas { display: block; width: 100%; height: 100%; }
+#canvas-wrap.measuring canvas { cursor: crosshair; }
+.measure-label { position: absolute; transform: translate(-50%, -130%); background: #fff; border: 1px solid #333; padding: 2px 6px; border-radius: 3px; font-size: 12px; white-space: nowrap; pointer-events: none; }
+#measure-hint { position: absolute; top: 56px; left: 50%; transform: translateX(-50%); background: #fffbe6; border: 1px solid #d8a800; padding: 4px 10px; border-radius: 4px; }
+#objects { position: absolute; left: 8px; bottom: 8px; max-height: 40%; overflow: auto; background: #ffffffd9; border: 1px solid #c9ced4; border-radius: 5px; padding: 6px 8px; font-size: 12px; min-width: 160px; }
+#objects:empty { display: none; }
+#objects h4 { margin: 0 0 4px; font-size: 12px; color: #555; }
+#objects div { padding: 1px 0; cursor: pointer; }
+#objects div:hover { color: #1f5fa8; }
+
+#chat { display: flex; flex-direction: column; border-left: 1px solid #c9ced4; background: #fafbfc; min-height: 0; }
+#log { flex: 1; overflow-y: auto; padding: 12px; display: flex; flex-direction: column; gap: 10px; }
+.msg { padding: 8px 10px; border-radius: 8px; line-height: 1.45; white-space: pre-wrap; word-wrap: break-word; }
+.msg.user { background: #1f5fa8; color: #fff; align-self: flex-end; max-width: 90%; }
+.msg.assistant { background: #fff; border: 1px solid #dde1e6; }
+.msg.error { background: #fdecee; border: 1px solid #f0b5bd; color: #8a0018; }
+.msg img { display: block; max-width: 100%; max-height: 160px; border-radius: 4px; margin-bottom: 6px; }
+.msg .working { color: #777; font-style: italic; }
+.empty-hint { color: #777; padding: 8px; }
+
+#composer { border-top: 1px solid #c9ced4; padding: 10px; display: flex; flex-direction: column; gap: 8px; background: #fff; }
+#prompt { width: 100%; resize: vertical; padding: 8px; border: 1px solid #b8bec6; border-radius: 5px; }
+#composer .row { display: flex; align-items: center; gap: 8px; }
+#status { flex: 1; color: #777; font-size: 12px; }
+.file-btn { padding: 6px 10px; border: 1px solid #b8bec6; border-radius: 5px; cursor: pointer; background: #fff; }
+#attachment { position: relative; align-self: flex-start; }
+#attachment img { max-height: 80px; border-radius: 4px; border: 1px solid #ccc; }
+#attachment button { position: absolute; top: -8px; right: -8px; border-radius: 50%; width: 22px; height: 22px; padding: 0; line-height: 1; }
+
+@media (max-width: 800px) {
+  main { grid-template-columns: 1fr; grid-template-rows: 55vh 45vh; }
+  #chat { border-left: 0; border-top: 1px solid #c9ced4; }
+}
