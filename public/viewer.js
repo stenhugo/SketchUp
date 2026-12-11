@@ -273,8 +273,75 @@ export function el(tag, attrs = {}, ...children) {
 }
 
 export function messageEl(m, labels) {
+  const images = m.images || (m.image ? [m.image] : []);
   return el("div", { class: `msg ${m.author}` },
     el("div", { class: "meta" }, `${labels[m.author] || m.author} · ${formatTime(m.createdAt)}`),
-    m.image ? el("img", { src: `data:${m.image.mediaType};base64,${m.image.data}`, alt: "Bifogad bild" }) : null,
-    el("div", { class: "text" }, m.text));
+    images.length
+      ? el("div", { class: "msg-images" }, images.map((img, i) =>
+          el("img", { src: dataUrl(img), alt: `Bild ${i + 1}`, title: "Klicka för full storlek", onclick: () => openLightbox(images, i) })))
+      : null,
+    m.text ? el("div", { class: "text" }, m.text) : null);
+}
+
+export const dataUrl = (img) => `data:${img.mediaType};base64,${img.data}`;
+
+// Visar en bild i full storlek med möjlighet att bläddra och ladda ner.
+export function openLightbox(images, index = 0) {
+  let i = index;
+  const img = el("img", { alt: "" });
+  const counter = el("span");
+  const download = el("a", { class: "button-link" }, "Ladda ner");
+  const show = () => {
+    img.src = dataUrl(images[i]);
+    counter.textContent = images.length > 1 ? `${i + 1} / ${images.length}` : "";
+    download.href = img.src;
+    download.download = `bild-${i + 1}.${images[i].mediaType.split("/")[1].replace("jpeg", "jpg")}`;
+  };
+  const close = () => { box.remove(); window.removeEventListener("keydown", onKey); };
+  const step = (d) => { i = (i + d + images.length) % images.length; show(); };
+  const onKey = (e) => {
+    if (e.key === "Escape") close();
+    if (e.key === "ArrowRight") step(1);
+    if (e.key === "ArrowLeft") step(-1);
+  };
+  const box = el("div", { class: "lightbox", onclick: (e) => e.target === box && close() },
+    img,
+    el("div", { class: "lightbox-bar" },
+      images.length > 1 ? el("button", { onclick: () => step(-1) }, "‹ Föregående") : null,
+      counter,
+      images.length > 1 ? el("button", { onclick: () => step(1) }, "Nästa ›") : null,
+      download,
+      el("button", { onclick: close }, "Stäng")));
+  window.addEventListener("keydown", onKey);
+  document.body.append(box);
+  show();
+}
+
+// Knapp för att bifoga en eller flera bilder, med miniatyrer som går att ta bort.
+export function imagePicker({ max = 10, onStatus = () => {} } = {}) {
+  let images = [];
+  const thumbs = el("div", { class: "thumbs" });
+  const file = el("input", { type: "file", accept: "image/*", multiple: true, hidden: true });
+  const render = () => {
+    thumbs.replaceChildren(...images.map((img, i) =>
+      el("div", { class: "attachment" },
+        el("img", { src: dataUrl(img), alt: "" }),
+        el("button", { type: "button", title: "Ta bort bild", onclick: () => { images.splice(i, 1); render(); } }, "×"))));
+  };
+  file.addEventListener("change", async () => {
+    const files = [...file.files];
+    file.value = "";
+    for (const f of files) {
+      if (images.length >= max) { onStatus(`Högst ${max} bilder per meddelande.`); break; }
+      try { images.push(await resizeImage(f)); } catch { onStatus(`Kunde inte läsa ${f.name}. Prova JPEG eller PNG.`); }
+    }
+    render();
+  });
+  const button = el("label", { class: "file-btn", title: "Bifoga foton eller skisser" }, "📷 Bilder", file);
+  return {
+    thumbs,
+    button,
+    get images() { return images; },
+    clear() { images = []; render(); },
+  };
 }

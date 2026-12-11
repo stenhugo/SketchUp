@@ -25,7 +25,7 @@ export interface Message {
   createdAt: number;
   author: Author;
   text: string;
-  image?: Image;
+  images: Image[];
 }
 
 export interface Version {
@@ -51,7 +51,8 @@ export interface Job {
 }
 
 const STALE_MS = 20 * 60 * 1000; // ett jobb som "arbetar" längre än så läggs tillbaka i kön
-const MAX_IMAGE_B64 = 1_500_000;
+const MAX_IMAGE_B64 = 1_500_000; // per bild (lagras en per rad, gränsen är 2 MB)
+export const MAX_IMAGES = 10; // per meddelande
 
 // Meddelanden som kunden får se. Dina instruktioner till Claude och Claudes svar är interna.
 const CLIENT_VISIBLE: Author[] = ["client", "sten"];
@@ -79,11 +80,17 @@ export class Store extends DurableObject {
         order_id TEXT NOT NULL,
         created_at INTEGER NOT NULL,
         author TEXT NOT NULL,
-        text TEXT NOT NULL,
-        image_type TEXT,
-        image_data TEXT
+        text TEXT NOT NULL
       );
       CREATE INDEX IF NOT EXISTS messages_order ON messages(order_id);
+      CREATE TABLE IF NOT EXISTS images (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        message_id INTEGER NOT NULL,
+        order_id TEXT NOT NULL,
+        media_type TEXT NOT NULL,
+        data TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS images_order ON images(order_id);
       CREATE TABLE IF NOT EXISTS versions (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         order_id TEXT NOT NULL,
@@ -98,7 +105,7 @@ export class Store extends DurableObject {
 
   // ---------- Kund ----------
 
-  createOrder(text: string, image?: Image): OrderSummary {
+  createOrder(text: string, images: Image[] = []): OrderSummary {
     const now = Date.now();
     const id = crypto.randomUUID();
     const number = ((this.sql.exec("SELECT MAX(number) AS n FROM orders").one().n as number | null) ?? 0) + 1;
@@ -107,13 +114,13 @@ export class Store extends DurableObject {
       "INSERT INTO orders (id, number, title, status, created_at, updated_at) VALUES (?, ?, ?, 'new', ?, ?)",
       id, number, title, now, now
     );
-    this.addMessage(id, "client", text, image);
+    this.addMessage(id, "client", text, images);
     return this.summary(id)!;
   }
 
-  addClientMessage(id: string, text: string, image?: Image): OrderSummary | null {
+  addClientMessage(id: string, text: string, images: Image[] = []): OrderSummary | null {
     if (!this.summary(id)) return null;
-    this.addMessage(id, "client", text, image);
+    this.addMessage(id, "client", text, images);
     this.setStatus(id, "new");
     return this.summary(id);
   }
@@ -146,9 +153,9 @@ export class Store extends DurableObject {
 
   // ---------- Admin ----------
 
-  queue(id: string, instruction: string): OrderSummary | null {
+  queue(id: string, instruction: string, images: Image[] = []): OrderSummary | null {
     if (!this.summary(id)) return null;
-    if (instruction.trim()) this.addMessage(id, "admin", instruction.trim());
+    if (instruction.trim() || images.length) this.addMessage(id, "admin", instruction.trim(), images);
     this.sql.exec("UPDATE orders SET instruction = ?, claimed_at = NULL WHERE id = ?", instruction.trim(), id);
     this.setStatus(id, "queued");
     return this.summary(id);
@@ -172,6 +179,7 @@ export class Store extends DurableObject {
   }
 
   deleteOrder(id: string): void {
+    this.sql.exec("DELETE FROM images WHERE order_id = ?", id);
     this.sql.exec("DELETE FROM messages WHERE order_id = ?", id);
     this.sql.exec("DELETE FROM versions WHERE order_id = ?", id);
     this.sql.exec("DELETE FROM orders WHERE id = ?", id);
@@ -226,24 +234,35 @@ export class Store extends DurableObject {
 
   // ---------- Hjälpare ----------
 
-  private addMessage(orderId: string, author: Author, text: string, image?: Image) {
-    const img = image && image.data && image.data.length <= MAX_IMAGE_B64 && /^image\/(jpeg|png|webp|gif)$/.test(image.mediaType) ? image : null;
-    this.sql.exec(
-      "INSERT INTO messages (order_id, created_at, author, text, image_type, image_data) VALUES (?, ?, ?, ?, ?, ?)",
-      orderId, Date.now(), author, text, img?.mediaType ?? null, img?.data ?? null
-    );
+  private addMessage(orderId: string, author: Author, text: string, images: Image[] = []) {
+    const now = Date.now();
+    const messageId = this.sql
+      .exec("INSERT INTO messages (order_id, created_at, author, text) VALUES (?, ?, ?, ?) RETURNING id", orderId, now, author, text)
+      .one().id as number;
+    for (const img of images.filter(validImage).slice(0, MAX_IMAGES)) {
+      this.sql.exec(
+        "INSERT INTO images (message_id, order_id, media_type, data) VALUES (?, ?, ?, ?)",
+        messageId, orderId, img.mediaType, img.data
+      );
+    }
   }
 
   private messages(orderId: string): Message[] {
+    const images = new Map<number, Image[]>();
+    for (const r of this.sql.exec("SELECT message_id, media_type, data FROM images WHERE order_id = ? ORDER BY id", orderId)) {
+      const list = images.get(r.message_id as number) ?? [];
+      list.push({ mediaType: r.media_type as string, data: r.data as string });
+      images.set(r.message_id as number, list);
+    }
     return this.sql
-      .exec("SELECT id, created_at, author, text, image_type, image_data FROM messages WHERE order_id = ? ORDER BY id", orderId)
+      .exec("SELECT id, created_at, author, text FROM messages WHERE order_id = ? ORDER BY id", orderId)
       .toArray()
       .map((r) => ({
         id: r.id as number,
         createdAt: r.created_at as number,
         author: r.author as Author,
         text: r.text as string,
-        ...(r.image_data ? { image: { mediaType: r.image_type as string, data: r.image_data as string } } : {}),
+        images: images.get(r.id as number) ?? [],
       }));
   }
 
@@ -255,6 +274,11 @@ export class Store extends DurableObject {
     const row = this.sql.exec("SELECT id, number, title, status, created_at, updated_at FROM orders WHERE id = ?", id).toArray()[0];
     return row ? rowToSummary(row) : null;
   }
+}
+
+function validImage(img: Image | null | undefined): img is Image {
+  return !!img && typeof img.data === "string" && img.data.length > 0 && img.data.length <= MAX_IMAGE_B64 &&
+    /^image\/(jpeg|png|webp|gif)$/.test(img.mediaType);
 }
 
 function rowToSummary(r: Record<string, SqlStorageValue>): OrderSummary {

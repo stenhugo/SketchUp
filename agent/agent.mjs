@@ -56,7 +56,8 @@ async function main() {
 }
 
 async function runJob(job) {
-  log(`Beställning #${job.number} "${job.title}": startar Claude…`);
+  const imageTotal = job.messages.reduce((n, m) => n + (m.images?.length || 0), 0);
+  log(`Beställning #${job.number} "${job.title}": startar Claude${imageTotal ? ` med ${imageTotal} bild(er)` : ""}…`);
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), `inredning-${job.number}-`));
   try {
     const prompt = buildPrompt(job, dir);
@@ -81,12 +82,12 @@ function buildPrompt(job, dir) {
   let imageCount = 0;
   for (const m of job.messages) {
     let entry = `### ${who[m.author] || m.author}\n${m.text || "(ingen text)"}`;
-    if (m.image) {
+    for (const img of m.images || (m.image ? [m.image] : [])) {
       imageCount++;
-      const ext = m.image.mediaType.split("/")[1].replace("jpeg", "jpg");
+      const ext = img.mediaType.split("/")[1].replace("jpeg", "jpg");
       const name = `bild-${imageCount}.${ext}`;
-      fs.writeFileSync(path.join(dir, name), Buffer.from(m.image.data, "base64"));
-      entry += `\n[Bifogad bild: ${path.join(dir, name)}]`;
+      fs.writeFileSync(path.join(dir, name), Buffer.from(img.data, "base64"));
+      entry += `\n[Bifogad bild ${imageCount}: ${path.join(dir, name)}]`;
     }
     lines.push(entry);
   }
@@ -109,7 +110,7 @@ ${job.currentScene ? "Ändra den här modellen, börja inte om:\n```json\n" + JS
 
 ## Uppgift
 ${task}
-${imageCount ? `\nLäs de bifogade bilderna med Read-verktyget innan du börjar.` : ""}`;
+${imageCount ? `\nDet finns ${imageCount} bifogade bilder. Läs alla med Read-verktyget innan du börjar, och tolka dem: mått och proportioner, fönster, dörrar, möbler, material och färger. Om en bild är en skiss med mått gäller måtten i skissen. Säg kort i din kommentar vad du utläste ur bilderna.` : ""}`;
 }
 
 function runClaude(prompt, cwd) {

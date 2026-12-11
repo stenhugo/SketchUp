@@ -1,4 +1,4 @@
-import { createViewer, bindToolbar, resizeImage, api, formatTime, el, messageEl } from "/viewer.js";
+import { createViewer, bindToolbar, imagePicker, api, formatTime, el, messageEl } from "/viewer.js";
 
 const $ = (id) => document.getElementById(id);
 const STATUS = { new: "Mottagen", working: "Under arbete", delivered: "Levererad" };
@@ -49,13 +49,13 @@ function showNewOrder() {
   side.replaceChildren(
     el("div", { class: "notice" },
       "Beskriv rummet du vill ha som 3D-modell: mått, fönster och dörrar, möbler, färger och stil. ",
-      "Du kan också bifoga ett foto eller en skiss. När modellen är klar får du se den här och kan ladda ner den för SketchUp."),
+      "Bifoga gärna foton av rummet, en skiss eller inspirationsbilder. När modellen är klar får du se den här och kan ladda ner den för SketchUp."),
     el("div", { class: "log" }),
     composer({
       placeholder: "T.ex. \"Vardagsrum 5 × 4 m, takhöjd 2,5 m, fönster mot söder, grå soffa, runt soffbord i ek och en bokhylla\"",
       button: "Skicka beställning",
-      onSend: async (text, image) => {
-        const o = await api("/api/orders", { method: "POST", body: { text, image } });
+      onSend: async (text, images) => {
+        const o = await api("/api/orders", { method: "POST", body: { text, images } });
         await loadOrders();
         await select(o.id);
       },
@@ -88,8 +88,8 @@ function renderOrder() {
     composer({
       placeholder: status === "delivered" ? "Önskemål om ändringar, t.ex. \"gör soffan blå och flytta den till vänster vägg\"" : "Vill du lägga till något?",
       button: "Skicka",
-      onSend: async (text, image) => {
-        await api(`/api/orders/${o.id}/messages`, { method: "POST", body: { text, image } });
+      onSend: async (text, images) => {
+        await api(`/api/orders/${o.id}/messages`, { method: "POST", body: { text, images } });
         await loadOrders();
         await select(o.id);
       },
@@ -99,34 +99,21 @@ function renderOrder() {
 }
 
 function composer({ placeholder, button, onSend }) {
-  let image = null;
   const textarea = el("textarea", { rows: 4, placeholder });
-  const thumb = el("img", { alt: "" });
-  const attachment = el("div", { class: "attachment", hidden: true }, thumb,
-    el("button", { type: "button", title: "Ta bort bild", onclick: () => { image = null; attachment.hidden = true; } }, "×"));
   const status = el("span", { class: "status" });
-  const file = el("input", { type: "file", accept: "image/*", hidden: true });
-  file.addEventListener("change", async () => {
-    const f = file.files[0];
-    file.value = "";
-    if (!f) return;
-    try {
-      image = await resizeImage(f);
-      thumb.src = `data:${image.mediaType};base64,${image.data}`;
-      attachment.hidden = false;
-    } catch { status.textContent = "Kunde inte läsa bilden."; }
-  });
+  const picker = imagePicker({ onStatus: (m) => (status.textContent = m) });
   const send = el("button", { class: "primary", type: "submit" }, button);
-  const form = el("form", { class: "compose" }, attachment, textarea,
-    el("div", { class: "row" }, el("label", { class: "file-btn", title: "Bifoga foto eller skiss" }, "📷 Bild", file), status, send));
+  const form = el("form", { class: "compose" }, picker.thumbs, textarea,
+    el("div", { class: "row" }, picker.button, status, send));
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
     const text = textarea.value.trim();
-    if (!text && !image) { status.textContent = "Skriv något eller bifoga en bild."; return; }
+    const images = picker.images;
+    if (!text && !images.length) { status.textContent = "Skriv något eller bifoga en bild."; return; }
     send.disabled = true;
-    status.textContent = "Skickar…";
+    status.textContent = images.length ? `Skickar ${images.length} bild${images.length > 1 ? "er" : ""}…` : "Skickar…";
     try {
-      await onSend(text, image);
+      await onSend(text, images);
     } catch (err) {
       status.textContent = err.message;
       send.disabled = false;

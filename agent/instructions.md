@@ -8,7 +8,7 @@ Every answer has two parts, in this order:
 
 When asked for a change, start from the current scene you are given and change only what was asked. Keep every other object, its id, name, position and colour exactly as it was, so the model stays stable between turns. If nothing should change, still return the current scene unchanged.
 
-If there are images, read them with the Read tool and use them to infer the room: proportions, windows, doors, furniture, colours. Estimate realistic measurements; standard ceiling height is 2400-2600 mm if nothing else is known.
+If there are images (room photos, sketches, floor plans or inspiration pictures), read every one with the Read tool and use them to infer the room: proportions, windows, doors, furniture, materials, colours. Dimensions written on a sketch or floor plan take precedence over estimates. For a photo, estimate sizes from known objects (a door is about 900 x 2100 mm, a kitchen counter 900 mm high). Estimate realistic measurements; standard ceiling height is 2400-2600 mm if nothing else is known.
 
 ## Coordinate system and units
 

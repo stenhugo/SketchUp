@@ -1,4 +1,4 @@
-import { createViewer, bindToolbar, api, formatTime, el, messageEl } from "/viewer.js";
+import { createViewer, bindToolbar, imagePicker, api, formatTime, el, messageEl } from "/viewer.js";
 
 const $ = (id) => document.getElementById(id);
 const STATUS = {
@@ -84,12 +84,13 @@ function renderOrder() {
     rows: 3,
     placeholder: hasVersions
       ? "Instruktion till Claude, t.ex. \"gör soffan 20 cm längre\". Lämna tomt för att låta Claude utgå från kundens senaste önskemål."
-      : "Extra instruktion till Claude (valfritt). Claude utgår alltid från kundens beställning.",
+      : "Extra instruktion till Claude (valfritt). Claude utgår alltid från kundens beställning och alla bilder i den. Du kan också bifoga egna bilder.",
   });
   const status = el("span", { class: "status" }, busy ? "Väntar på agenten på din dator. Är den igång?" : "");
+  const picker = imagePicker({ onStatus: (m) => (status.textContent = m) });
   const sendBtn = el("button", { class: "primary", disabled: busy ? "disabled" : null, onclick: async () => {
     sendBtn.disabled = true;
-    await act(`/api/admin/orders/${o.id}/queue`, { instruction: instruction.value });
+    await act(`/api/admin/orders/${o.id}/queue`, { instruction: instruction.value, images: picker.images });
   } }, hasVersions ? "Skicka ändring till Claude" : "Skicka till Claude");
 
   const cancelBtn = busy
@@ -117,8 +118,9 @@ function renderOrder() {
     log,
     el("div", { class: "compose" },
       el("h3", {}, "Claude"),
+      picker.thumbs,
       instruction,
-      el("div", { class: "row" }, status, cancelBtn, sendBtn),
+      el("div", { class: "row" }, picker.button, status, cancelBtn, sendBtn),
       el("h3", {}, "Leverans"),
       note,
       el("div", { class: "row" }, el("span", { class: "status" }, hasVersions ? "" : "Ingen version att leverera än."), deliverBtn))

@@ -1,4 +1,4 @@
-import { Store, type Image } from "./store";
+import { Store, MAX_IMAGES, type Image } from "./store";
 export { Store };
 
 export interface Env {
@@ -85,8 +85,10 @@ export default {
           await store.deleteOrder(id);
           return json({ ok: true });
         }
-        const body = (await request.json().catch(() => ({}))) as { instruction?: string; versionId?: number; note?: string };
-        if (action === "queue" && request.method === "POST") return orNotFound(await store.queue(id, String(body.instruction ?? "")));
+        const body = (await request.json().catch(() => ({}))) as { instruction?: string; versionId?: number; note?: string; images?: Image[] };
+        if (action === "queue" && request.method === "POST") {
+          return orNotFound(await store.queue(id, String(body.instruction ?? ""), imagesOf(body)));
+        }
         if (action === "cancel" && request.method === "POST") return orNotFound(await store.cancelQueue(id));
         if (action === "deliver" && request.method === "POST") {
           return orNotFound(await store.deliver(id, Number(body.versionId), String(body.note ?? "")));
@@ -99,10 +101,11 @@ export default {
     if (path === "/api/orders") {
       if (request.method === "GET") return json({ orders: await store.listOrders() });
       if (request.method === "POST") {
-        const body = (await request.json().catch(() => null)) as { text?: string; image?: Image } | null;
-        if (!body || (!body.text?.trim() && !body.image)) return text(400, "Skriv en beskrivning eller bifoga en bild.");
-        const o = await store.createOrder(String(body.text ?? "").slice(0, 10000), body.image);
-        notify(`🆕 Ny beställning #${o.number}: "${o.title}"${body.image ? " (med bild)" : ""}\n${url.origin}/admin#${o.id}`);
+        const body = (await request.json().catch(() => null)) as MessageBody | null;
+        const images = imagesOf(body);
+        if (!body || (!body.text?.trim() && !images.length)) return text(400, "Skriv en beskrivning eller bifoga en bild.");
+        const o = await store.createOrder(String(body.text ?? "").slice(0, 10000), images);
+        notify(`🆕 Ny beställning #${o.number}: "${o.title}"${imageNote(images)}\n${url.origin}/admin#${o.id}`);
         return json(o);
       }
     }
@@ -111,10 +114,11 @@ export default {
       const [, id, messages] = om;
       if (!messages && request.method === "GET") return orNotFound(await store.getOrder(id, true));
       if (messages && request.method === "POST") {
-        const body = (await request.json().catch(() => null)) as { text?: string; image?: Image } | null;
-        if (!body || (!body.text?.trim() && !body.image)) return text(400, "Skriv något eller bifoga en bild.");
-        const o = await store.addClientMessage(id, String(body.text ?? "").slice(0, 10000), body.image);
-        if (o) notify(`✏️ Nytt önskemål på beställning #${o.number} "${o.title}"\n${url.origin}/admin#${o.id}`);
+        const body = (await request.json().catch(() => null)) as MessageBody | null;
+        const images = imagesOf(body);
+        if (!body || (!body.text?.trim() && !images.length)) return text(400, "Skriv något eller bifoga en bild.");
+        const o = await store.addClientMessage(id, String(body.text ?? "").slice(0, 10000), images);
+        if (o) notify(`✏️ Nytt önskemål på beställning #${o.number} "${o.title}"${imageNote(images)}\n${url.origin}/admin#${o.id}`);
         return orNotFound(o);
       }
     }
@@ -123,6 +127,24 @@ export default {
     return env.ASSETS.fetch(request);
   },
 } satisfies ExportedHandler<Env>;
+
+// ---------- Bilder ----------
+
+interface MessageBody {
+  text?: string;
+  images?: Image[];
+  image?: Image; // äldre form med en bild
+}
+
+function imagesOf(body: { images?: Image[]; image?: Image } | null): Image[] {
+  if (!body) return [];
+  const list = Array.isArray(body.images) ? body.images : body.image ? [body.image] : [];
+  return list.filter((i) => i && typeof i.data === "string" && typeof i.mediaType === "string").slice(0, MAX_IMAGES);
+}
+
+function imageNote(images: Image[]): string {
+  return images.length === 1 ? " (med 1 bild)" : images.length > 1 ? ` (med ${images.length} bilder)` : "";
+}
 
 // ---------- Discord ----------
 
