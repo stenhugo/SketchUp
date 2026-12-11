@@ -45,8 +45,8 @@ Varje push till `main` publicerar automatiskt en ny version. Har du ändrat ett 
 Du behöver [Node.js](https://nodejs.org) (version 18 eller senare) och [Claude Code](https://claude.com/claude-code), inloggat med ditt Claude-konto (kör `claude` en gång och logga in).
 
 ```bash
-git clone https://github.com/stenhugo/inredning-3d.git
-cd inredning-3d
+git clone https://github.com/stenhugo/SketchUp.git
+cd SketchUp
 cp agent/.env.example agent/.env    # fyll i SITE_URL och AGENT_TOKEN
 node agent/agent.mjs
 ```
