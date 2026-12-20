@@ -60,8 +60,8 @@ async function runJob(job) {
   log(`Beställning #${job.number} "${job.title}": startar Claude${imageTotal ? ` med ${imageTotal} bild(er)` : ""}…`);
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), `inredning-${job.number}-`));
   try {
-    const prompt = buildPrompt(job, dir);
-    const output = await runClaude(prompt, dir);
+    const { prompt, images } = buildPrompt(job, dir);
+    const output = await runClaude(prompt, images, dir);
     const { reply, scene } = parseAnswer(output);
     await call("/api/agent/result", { orderId: job.orderId, reply, scene });
     fs.mkdirSync(OUTPUT_DIR, { recursive: true });
@@ -80,6 +80,7 @@ function buildPrompt(job, dir) {
   const who = { client: "KUNDEN", admin: "DESIGNERN (till dig)", claude: "DU (tidigare svar)", sten: "DESIGNERN (till kunden)" };
   const lines = [];
   let imageCount = 0;
+  const images = [];
   for (const m of job.messages) {
     let entry = `### ${who[m.author] || m.author}\n${m.text || "(ingen text)"}`;
     for (const img of m.images || (m.image ? [m.image] : [])) {
@@ -87,6 +88,7 @@ function buildPrompt(job, dir) {
       const ext = img.mediaType.split("/")[1].replace("jpeg", "jpg");
       const name = `bild-${imageCount}.${ext}`;
       fs.writeFileSync(path.join(dir, name), Buffer.from(img.data, "base64"));
+      images.push({ number: imageCount, file: path.join(dir, name), mediaType: img.mediaType, data: img.data });
       entry += `\n[Bifogad bild ${imageCount}: ${path.join(dir, name)}]`;
     }
     lines.push(entry);
@@ -98,7 +100,14 @@ function buildPrompt(job, dir) {
       ? "Uppdatera modellen enligt kundens senaste önskemål i konversationen ovan."
       : "Bygg en ny modell enligt kundens beställning ovan.";
 
-  return `${INSTRUCTIONS}
+  const imageNote = imageCount
+    ? `
+Det finns ${imageCount} bifogade bilder. De visas för dig direkt i det här meddelandet, i samma ordning som de är numrerade ovan (bild 1 först). Filerna finns också på disk om du vill öppna dem igen med Read-verktyget.
+Titta noga på varje bild och avgör först vad den är: ett foto av ett rum, en skiss eller planritning, en inspirationsbild, eller en skärmbild/ett dokument med text (t.ex. en beskrivning, en lista, ett meddelande eller en kravspecifikation). Läs ALL text i bilderna, även handskriven text, etiketter och mått. Text i en bild är en del av beställningen och ska följas precis som om kunden hade skrivit den i meddelandet.
+Säg kort i din kommentar vad varje bild var och vad du utläste ur den.`
+    : "";
+
+  const prompt = `${INSTRUCTIONS}
 
 # Beställning #${job.number}
 
@@ -110,13 +119,69 @@ ${job.currentScene ? "Ändra den här modellen, börja inte om:\n```json\n" + JS
 
 ## Uppgift
 ${task}
-${imageCount ? `\nDet finns ${imageCount} bifogade bilder. Läs alla med Read-verktyget innan du börjar, och tolka dem: mått och proportioner, fönster, dörrar, möbler, material och färger. Om en bild är en skiss med mått gäller måtten i skissen. Säg kort i din kommentar vad du utläste ur bilderna.` : ""}`;
+${imageNote}`;
+  return { prompt, images };
 }
 
-function runClaude(prompt, cwd) {
+// Bilderna skickas direkt i meddelandet till Claude (stream-json), så att Claude ser dem
+// utan att behöva använda Read-verktyget. Om din version av Claude Code inte klarar det
+// körs Claude i stället med vanlig text och får läsa bildfilerna med Read.
+async function runClaude(prompt, images, cwd) {
+  if (!images.length) return runClaudeText(prompt, cwd);
+  try {
+    return await runClaudeWithImages(prompt, images, cwd);
+  } catch (err) {
+    if (!err.retryAsText) throw err;
+    log(`Kunde inte skicka bilderna direkt (${err.message.slice(0, 200)}). Försöker igen där Claude läser bildfilerna själv.`);
+    return runClaudeText(prompt, cwd);
+  }
+}
+
+function baseArgs() {
+  const args = ["-p", "--allowedTools", "Read"];
+  if (CLAUDE_MODEL) args.push("--model", CLAUDE_MODEL);
+  return args;
+}
+
+function runClaudeText(prompt, cwd) {
+  return spawnClaude([...baseArgs(), "--output-format", "json"], prompt, cwd).then(({ code, stdout, stderr }) => {
+    let result;
+    try { result = JSON.parse(stdout); } catch { /* inte JSON */ }
+    if (code !== 0 || !result || result.is_error) {
+      const reason = result?.result || stderr.trim() || stdout.trim() || `avslutades med kod ${code}`;
+      throw new Error(`Claude Code: ${reason.slice(0, 500)}`);
+    }
+    return String(result.result ?? "");
+  });
+}
+
+async function runClaudeWithImages(prompt, images, cwd) {
+  const content = [{ type: "text", text: prompt }];
+  for (const img of images) {
+    content.push({ type: "text", text: `Bifogad bild ${img.number} (${path.basename(img.file)}):` });
+    content.push({ type: "image", source: { type: "base64", media_type: img.mediaType, data: img.data } });
+  }
+  const input = JSON.stringify({ type: "user", message: { role: "user", content }, parent_tool_use_id: null, session_id: "" }) + "\n";
+  const args = [...baseArgs(), "--input-format", "stream-json", "--output-format", "stream-json", "--verbose"];
+  const { code, stdout, stderr } = await spawnClaude(args, input, cwd);
+  let result = null;
+  for (const line of stdout.split("\n")) {
+    if (!line.trim()) continue;
+    try {
+      const ev = JSON.parse(line);
+      if (ev.type === "result") result = ev;
+    } catch { /* inte JSON */ }
+  }
+  if (result && !result.is_error && code === 0) return String(result.result ?? "");
+  const reason = result?.result || stderr.trim() || stdout.trim().slice(-500) || `avslutades med kod ${code}`;
+  const err = new Error(`Claude Code: ${String(reason).slice(0, 500)}`);
+  // Inget resultat alls tyder på att stream-json inte stöds: prova textläget.
+  err.retryAsText = !result;
+  throw err;
+}
+
+function spawnClaude(args, input, cwd) {
   return new Promise((resolve, reject) => {
-    const args = ["-p", "--output-format", "json", "--allowedTools", "Read"];
-    if (CLAUDE_MODEL) args.push("--model", CLAUDE_MODEL);
     // Utan ANTHROPIC_API_KEY använder Claude Code din inloggade prenumeration i stället för API:t.
     const env = { ...process.env };
     delete env.ANTHROPIC_API_KEY;
@@ -129,17 +194,9 @@ function runClaude(prompt, cwd) {
       clearTimeout(timer);
       reject(new Error(err.code === "ENOENT" ? `Hittar inte "${CLAUDE_BIN}". Är Claude Code installerat?` : err.message));
     });
-    child.on("close", (code) => {
-      clearTimeout(timer);
-      let result;
-      try { result = JSON.parse(stdout); } catch { /* inte JSON */ }
-      if (code !== 0 || !result || result.is_error) {
-        const reason = result?.result || stderr.trim() || stdout.trim() || `avslutades med kod ${code}`;
-        return reject(new Error(`Claude Code: ${reason.slice(0, 500)}`));
-      }
-      resolve(String(result.result ?? ""));
-    });
-    child.stdin.end(prompt);
+    child.on("close", (code) => { clearTimeout(timer); resolve({ code, stdout, stderr }); });
+    child.stdin.on("error", () => {});
+    child.stdin.end(input);
   });
 }
 
@@ -155,10 +212,12 @@ function parseAnswer(text) {
     const a = text.indexOf("{"), b = text.lastIndexOf("}");
     if (a >= 0 && b > a) { jsonText = text.slice(a, b + 1); reply = text.slice(0, a).trim(); }
   }
-  if (!jsonText) throw new Error("Claudes svar innehöll ingen modell.");
+  const why = (msg) => new Error(reply.trim() ? `${msg} Claude skrev: ${reply.trim().slice(0, 1500)}` : msg);
+  if (!jsonText) throw why("Claude byggde ingen modell.");
   let scene;
   try { scene = JSON.parse(jsonText); } catch { throw new Error("Claudes modell var inte giltig JSON."); }
-  if (!scene || !Array.isArray(scene.objects)) throw new Error("Claudes svar saknade en giltig modell.");
+  if (!scene || !Array.isArray(scene.objects)) throw why("Claudes svar saknade en giltig modell.");
+  if (!scene.objects.length) throw why("Claude lämnade en tom modell.");
   return { reply, scene };
 }
 
