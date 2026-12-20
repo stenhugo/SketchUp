@@ -97,8 +97,8 @@ function buildPrompt(job, dir) {
   const task = job.instruction?.trim()
     ? `Designern ber dig nu om följande:\n${job.instruction.trim()}`
     : job.currentScene
-      ? "Uppdatera modellen enligt kundens senaste önskemål i konversationen ovan."
-      : "Bygg en ny modell enligt kundens beställning ovan.";
+      ? "Uppdatera modellen enligt kundens senaste önskemål i konversationen ovan. Om beställningen är vag och modellen bara är ett tomt eller enkelt rum, utveckla den till ett komplett, möblerat rum enligt din egen tolkning."
+      : "Bygg en ny modell enligt kundens beställning ovan. Om beställningen är vag eller saknar mått, tolka den fritt och bygg ett komplett, möblerat rum med egna rimliga lösningar.";
 
   const imageNote = imageCount
     ? `
