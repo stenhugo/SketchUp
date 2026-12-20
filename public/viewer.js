@@ -318,6 +318,25 @@ export function openLightbox(images, index = 0) {
 }
 
 // Knapp för att bifoga en eller flera bilder, med miniatyrer som går att ta bort.
+// Den bildväljare som syns just nu. Cmd+V / Ctrl+V var som helst på sidan
+// lägger in inklistrade bilder i den (utom när man klistrar in i ett annat fält).
+let activePicker = null;
+document.addEventListener("paste", (e) => {
+  const picker = activePicker;
+  if (!picker || !picker.thumbs.isConnected) return;
+  const t = e.target;
+  const inOtherField = t instanceof Element && t.matches("input, textarea, [contenteditable]") && !t.closest("form")?.contains(picker.thumbs);
+  if (inOtherField) return;
+  const files = [...(e.clipboardData?.items || [])]
+    .filter((item) => item.kind === "file" && item.type.startsWith("image/"))
+    .map((item) => item.getAsFile())
+    .filter(Boolean);
+  if (!files.length) return;
+  // Klistrar man in bild + text (t.ex. från Word) följer texten med som vanligt.
+  if (!e.clipboardData.types.includes("text/plain")) e.preventDefault();
+  picker.addFiles(files);
+});
+
 export function imagePicker({ max = 10, onStatus = () => {} } = {}) {
   let images = [];
   const thumbs = el("div", { class: "thumbs" });
@@ -328,20 +347,26 @@ export function imagePicker({ max = 10, onStatus = () => {} } = {}) {
         el("img", { src: dataUrl(img), alt: "" }),
         el("button", { type: "button", title: "Ta bort bild", onclick: () => { images.splice(i, 1); render(); } }, "×"))));
   };
-  file.addEventListener("change", async () => {
-    const files = [...file.files];
-    file.value = "";
+  const addFiles = async (files) => {
     for (const f of files) {
       if (images.length >= max) { onStatus(`Högst ${max} bilder per meddelande.`); break; }
-      try { images.push(await resizeImage(f)); } catch { onStatus(`Kunde inte läsa ${f.name}. Prova JPEG eller PNG.`); }
+      try { images.push(await resizeImage(f)); } catch { onStatus(`Kunde inte läsa ${f.name || "bilden"}. Prova JPEG eller PNG.`); }
     }
     render();
+  };
+  file.addEventListener("change", () => {
+    const files = [...file.files];
+    file.value = "";
+    addFiles(files);
   });
-  const button = el("label", { class: "file-btn", title: "Bifoga foton eller skisser" }, "📷 Bilder", file);
-  return {
+  const button = el("label", { class: "file-btn", title: "Bifoga foton eller skisser (eller klistra in med Cmd+V)" }, "📷 Bilder", file);
+  const picker = {
     thumbs,
     button,
+    addFiles,
     get images() { return images; },
     clear() { images = []; render(); },
   };
+  activePicker = picker;
+  return picker;
 }
